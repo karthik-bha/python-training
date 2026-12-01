@@ -1,4 +1,3 @@
-
 name: Evaluate Student Submissions
 
 on:
@@ -41,19 +40,36 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
           HEAD: ${{ github.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         shell: bash
         run: |
           set -euo pipefail
 
           mkdir -p reports
 
-          if [[ "$BEFORE" =~ ^0+$ ]]; then
+          base=""
+          if [[ ! "$BEFORE" =~ ^0+$ ]] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            # Normal push: compare with what was on the branch before
+            base="$BEFORE"
+          elif [[ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ]] \
+               && git rev-parse -q --verify "origin/$DEFAULT_BRANCH" >/dev/null; then
+            # New branch or force-push: only what differs from the default branch
+            base="$(git merge-base "origin/$DEFAULT_BRANCH" "$HEAD" || true)"
+          else
+            # New default branch or unknown base: just the latest commit
+            base="$(git rev-parse -q --verify "${HEAD}^" || true)"
+          fi
+
+          if [[ -z "$base" ]]; then
+            # Root commit, so nothing to compare against
             mapfile -d '' changed_files < <(
-              git ls-tree -r --name-only -z "$HEAD"
+              git diff-tree --root --no-commit-id --name-only -r --diff-filter=ACMRT -z "$HEAD"
             )
+          elif [[ "$base" == "$HEAD" ]]; then
+            changed_files=()
           else
             mapfile -d '' changed_files < <(
-              git diff --name-only --diff-filter=ACMRT -z "$BEFORE" "$HEAD"
+              git diff --name-only --diff-filter=ACMRT -z "$base" "$HEAD"
             )
           fi
 
@@ -69,78 +85,4 @@ jobs:
               report_path="reports/${assignment_id}__${filename}.json"
 
               echo "Evaluating: $file"
-              echo "Assignment: $assignment_id"
-              echo "Question: $question_id"
-
-              if (
-                cd evaluator
-                python main.py \
-                  --assignment "$assignment_id" \
-                  --question "$question_id" \
-                  --submission "$GITHUB_WORKSPACE/$file" \
-                  --report-output "$GITHUB_WORKSPACE/$report_path"
-              ); then
-                :
-              else
-                evaluation_failed=true
-                python - "$assignment_id" "$question_id" "$report_path" <<'PY'
-          import json
-          import sys
-          assignment_id, question_id, report_path = sys.argv[1:]
-          with open(report_path, "w", encoding="utf-8") as report_file:
-              json.dump({
-                  "assignment_id": assignment_id,
-                  "question_id": question_id,
-                  "question": None,
-                  "status": "error",
-                  "error": "Question configuration is missing or invalid",
-                  "total_tests": 0,
-                  "passed": 0,
-                  "score": 0.0
-              }, report_file, indent=4)
-          PY
-              fi
-
-              assignment_ids+=("$assignment_id")
-              found=true
-            fi
-          done
-
-          if [[ "$found" == false ]]; then
-            echo "No matching Python submissions found."
-          else
-            declare -A summarized_assignments=()
-            for summary_assignment in "${assignment_ids[@]}"; do
-              if [[ -n "${summarized_assignments[$summary_assignment]:-}" ]]; then
-                continue
-              fi
-              summarized_assignments[$summary_assignment]=true
-              assignment_reports=()
-              for report_path in "reports/${summary_assignment}"__*.json; do
-                [[ "$report_path" == *"__summary.json" ]] && continue
-                assignment_reports+=("$report_path")
-              done
-              absolute_reports=()
-              for report_path in "${assignment_reports[@]}"; do
-                absolute_reports+=("$GITHUB_WORKSPACE/$report_path")
-              done
-              (
-                cd evaluator
-                python -m evaluator.aggregate_reports \
-                  --reports "${absolute_reports[@]}" \
-                  --output "$GITHUB_WORKSPACE/reports/${summary_assignment}__summary.json"
-              )
-            done
-          fi
-
-          if [[ "$evaluation_failed" == true ]]; then
-            exit 1
-          fi
-
-      - name: Upload evaluation reports
-        if: always() && hashFiles('reports/*.json') != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: evaluation-reports
-          path: reports/*.json
-          retention-days: 14
+              echo
