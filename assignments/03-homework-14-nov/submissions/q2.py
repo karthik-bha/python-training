@@ -2,7 +2,6 @@ N = int(input())
 d = {}
 for i in range(N):
     a = input().split()
-    print(a)
     if a[0] == "ADD":
         if a[1] not in d:
             d[a[1]] = a[2]
