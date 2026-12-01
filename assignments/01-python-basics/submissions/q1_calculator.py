@@ -12,4 +12,4 @@ elif operator == "/":
     print(num1 / num2)
 else:
     raise ValueError("Invalid operator")
-# going to trigger a eval
+# going to trigger a evaluation
