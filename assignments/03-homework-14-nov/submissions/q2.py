@@ -32,4 +32,4 @@ for i in range(N):
         else:
             d.pop(a[1])
             print("DELETED")
-# trigger eval
+# trigger eval 2
