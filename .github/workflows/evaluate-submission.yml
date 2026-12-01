@@ -85,4 +85,63 @@ jobs:
               report_path="reports/${assignment_id}__${filename}.json"
 
               echo "Evaluating: $file"
-              echo
+              echo "Assignment: $assignment_id"
+              echo "Question: $question_id"
+
+              if (
+                cd evaluator
+                python main.py \
+                  --assignment "$assignment_id" \
+                  --question "$question_id" \
+                  --submission "$GITHUB_WORKSPACE/$file" \
+                  --report-output "$GITHUB_WORKSPACE/$report_path"
+              ); then
+                :
+              else
+                evaluation_failed=true
+                python -c 'import json,sys; a,q,p=sys.argv[1:]; json.dump({"assignment_id":a,"question_id":q,"question":None,"status":"error","error":"Question configuration is missing or invalid","total_tests":0,"passed":0,"score":0.0}, open(p,"w",encoding="utf-8"), indent=4)' "$assignment_id" "$question_id" "$report_path"
+              fi
+
+              assignment_ids+=("$assignment_id")
+              found=true
+            fi
+          done
+
+          if [[ "$found" == false ]]; then
+            echo "No matching Python submissions found."
+          else
+            declare -A summarized_assignments=()
+            for summary_assignment in "${assignment_ids[@]}"; do
+              if [[ -n "${summarized_assignments[$summary_assignment]:-}" ]]; then
+                continue
+              fi
+              summarized_assignments[$summary_assignment]=true
+              assignment_reports=()
+              for report_path in "reports/${summary_assignment}"__*.json; do
+                [[ "$report_path" == *"__summary.json" ]] && continue
+                assignment_reports+=("$report_path")
+              done
+              absolute_reports=()
+              for report_path in "${assignment_reports[@]}"; do
+                absolute_reports+=("$GITHUB_WORKSPACE/$report_path")
+              done
+              (
+                cd evaluator
+                python -m evaluator.aggregate_reports \
+                  --reports "${absolute_reports[@]}" \
+                  --output "$GITHUB_WORKSPACE/reports/${summary_assignment}__summary.json"
+              )
+            done
+          fi
+
+          if [[ "$evaluation_failed" == true ]]; then
+            exit 1
+          fi
+
+      - name: Upload evaluation reports
+        if: always() && hashFiles('reports/*.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: evaluation-reports
+          path: reports/*.json
+          retention-days: 14
